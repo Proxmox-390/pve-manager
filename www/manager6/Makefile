@@ -257,6 +257,7 @@ JSSRC= 							\
 	node/LVMThin.js					\
 	node/NVMeOFControllers.js			\
 	node/SANLuns.js					\
+	node/NetworkView.js				\
 	node/StatusView.js				\
 	node/Subscription.js				\
 	node/Summary.js					\
