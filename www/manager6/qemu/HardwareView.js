@@ -510,6 +510,16 @@ Ext.define('PVE.qemu.HardwareView', {
                 header: gettext('Virtiofs') + ' (' + confid + ')',
             };
         }
+        // s390x: the shared folder of type 'SCLP file access'
+        rows.sclpfile = {
+            group: 50,
+            order: PVE.Utils.hardware_counts.virtiofs,
+            iconCls: 'folder',
+            editor: caps.vms['VM.Config.Options'] ? 'PVE.qemu.SharedFolderEdit' : undefined,
+            never_delete: !caps.vms['VM.Config.Options'],
+            header: PVE.qemu.SharedFolder.sclpFileHeader(),
+            renderer: PVE.qemu.SharedFolder.renderSclpFile,
+        };
 
         // the device number of a disk (devno=) or 3270 terminal (its first property) row
         let devnoOfRow = function (group, rec) {
@@ -906,6 +916,10 @@ Ext.define('PVE.qemu.HardwareView', {
                 me.down('#addNetboot').setDisabled(
                     noVMConfigCDROMPerm || !!me.getObjectValue('netboot', undefined, true),
                 );
+                // one shared folder of type 'SCLP file access' per VM, the only type so far
+                me.down('#addSharedFolder').setDisabled(
+                    noVMConfigOptionsPerm || !!me.getObjectValue('sclpfile', undefined, true),
+                );
                 // OS-type rules: cloud-init, the VirtIO consoles (serial ports) and the VirtIO
                 // RNG are for Linux guests only, whatever the machine class
                 let ostype = me.getObjectValue('ostype', undefined, true);
@@ -1144,6 +1158,15 @@ Ext.define('PVE.qemu.HardwareView', {
                                 iconCls: 'fa fa-folder',
                                 disabled: !caps.nodes['Sys.Console'],
                                 handler: editorFactory('VirtiofsEdit'),
+                            },
+                            {
+                                text: gettext('Shared Folder'),
+                                itemId: 'addSharedFolder',
+                                iconCls: 'fa fa-fw fa-folder black',
+                                // SCLP file access, an interface of s390x VMs
+                                hidden: !isS390x,
+                                disabled: !caps.vms['VM.Config.Options'],
+                                handler: editorFactory('SharedFolderEdit'),
                             },
                         ],
                     }),

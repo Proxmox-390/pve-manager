@@ -304,6 +304,7 @@ JSSRC= 							\
 	qemu/S390xInstallMedia.js			\
 	qemu/SSHKey.js					\
 	qemu/ScsiHwEdit.js				\
+	qemu/SharedFolderEdit.js			\
 	qemu/SerialEdit.js				\
 	qemu/SevEdit.js					\
 	qemu/Smbios1Edit.js				\
