@@ -160,6 +160,11 @@ Ext.define('PVE.qemu.Options', {
                     if (value) {
                         let ipl = PVE.Parser.parsePropertyString(value, 'device');
                         text = Ext.htmlEncode(ipl.device ?? '');
+                        if (ipl.device === 'sclpfile') {
+                            // the shared folder of type 'SCLP file access' and its .ins file
+                            text = PVE.qemu.SharedFolder.sclpFileHeader();
+                            text += `: ${Ext.htmlEncode(ipl.file ?? '')}`;
+                        }
                         if (ipl.loadparm) {
                             text += `, ${gettext('loadparm')} ${Ext.htmlEncode(ipl.loadparm)}`;
                         }
