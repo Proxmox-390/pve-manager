@@ -515,8 +515,8 @@ Ext.define('PVE.qemu.HardwareView', {
             group: 50,
             order: PVE.Utils.hardware_counts.virtiofs,
             iconCls: 'folder',
-            editor: caps.vms['VM.Config.Options'] ? 'PVE.qemu.SharedFolderEdit' : undefined,
-            never_delete: !caps.vms['VM.Config.Options'],
+            editor: caps.vms['VM.Config.Disk'] ? 'PVE.qemu.SharedFolderEdit' : undefined,
+            never_delete: !caps.vms['VM.Config.Disk'],
             header: PVE.qemu.SharedFolder.sclpFileHeader(),
             renderer: PVE.qemu.SharedFolder.renderSclpFile,
         };
@@ -918,7 +918,7 @@ Ext.define('PVE.qemu.HardwareView', {
                 );
                 // one shared folder of type 'SCLP file access' per VM, the only type so far
                 me.down('#addSharedFolder').setDisabled(
-                    noVMConfigOptionsPerm || !!me.getObjectValue('sclpfile', undefined, true),
+                    !caps.vms['VM.Config.Disk'] || !!me.getObjectValue('sclpfile', undefined, true),
                 );
                 // OS-type rules: cloud-init, the VirtIO consoles (serial ports) and the VirtIO
                 // RNG are for Linux guests only, whatever the machine class
@@ -1165,7 +1165,7 @@ Ext.define('PVE.qemu.HardwareView', {
                                 iconCls: 'fa fa-fw fa-folder black',
                                 // SCLP file access, an interface of s390x VMs
                                 hidden: !isS390x,
-                                disabled: !caps.vms['VM.Config.Options'],
+                                disabled: !caps.vms['VM.Config.Disk'],
                                 handler: editorFactory('SharedFolderEdit'),
                             },
                         ],
