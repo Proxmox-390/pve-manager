@@ -1,3 +1,54 @@
+pve-manager (9.3.1+s390x1) trixie; urgency=medium
+
+  * s390x port, rebased onto 9.3.1:
+    - architecture support: s390x in the host-arch enum, vCPU architecture
+      defaults, s390x container templates, no SPICE; the VM wizard and the
+      hardware view offer what an s390x machine has (mainframe machine types
+      and their versions, devices of the machine class, PC options hidden,
+      no vCPU architecture, NUMA or vCPU hotplug), changes waiting for a
+      restart are marked.
+    - consoles: the SCLP line-mode console (hardcopy view of its log, log
+      files, command bar, syslog forwarding option) and the integrated 3270
+      console and 3270 terminals, one tab per console, opened from the
+      console button, the resource tree and the VM menu, at the 3270 model
+      size.
+    - CCW devices: device number field, FBA and CKD DASDs (models, no CKD
+      resize, local ZFS/LVM storage preferred, Hercules image import), tape
+      drives and network boot as install media, qeth network adapters
+      (devices, address errors), 3270 terminals with a model each; IPL
+      device and load parameter in the wizard and the options.
+    - VM summary: crash information of a panicked guest; a disabled wait of
+      a guest that is not Linux is shown neutrally as "Disabled wait (PSW
+      ...)" (pvestatd status 'disabled-wait'), a Linux kernel panic stays a
+      red guest panic.
+    - OVA export (with the tape media) and guest import improvements: drive
+      options of the import metadata, file based working storages, tape
+      media, new MAC addresses.
+    - node: serial number, environment and IPL mode of s390x nodes; qeth
+      devices online and offline as tasks; pveperf BogoMIPS.
+    - repositories: the port's repository and container template index,
+      pve-enterprise.sources shipped disabled, swtpm only listed if
+      installed; Ceph: the releases built for s390x, the port's Ceph
+      repositories, client.admin usable for older kernel clients.
+    - packaging: spiceterm only recommended; depend on the s390x builds of
+      libpve-storage-perl, proxmox-widget-toolkit, pve-xtermjs and
+      qemu-server.
+
+  * s390x: pveam takes the container template index of the Proxmox-390
+    repository from <repository>/container-index/, verified with the
+    Proxmox-390 archive key (the old test repository keeps <URL>/images/).
+
+  * s390x: shared folder of type "SCLP file access" for VMs (the 'sclpfile'
+    option): hardware row, Add -> Shared Folder, and IPL from an .ins file
+    of the folder in the IPL window.
+
+  * d/control: depend on qemu-server (>= 9.2.24+s390x1) for it.
+
+  * d/control: depend on the s390x builds of libpve-storage-perl
+    (>= 9.1.26+s390x1) and proxmox-widget-toolkit (>= 5.2.23+s390x1).
+
+ -- Yvan Janssens <yvanj@cyber.gent>  Wed, 25 Nov 2026 16:16:17 +0000
+
 pve-manager (9.3.1) trixie; urgency=medium
 
   * ui: container network: load configured network devices independently
