@@ -1,3 +1,17 @@
+pve-manager (9.3.1+s390x4) trixie; urgency=medium
+
+  * s390x: AWS tapes in the GUI:
+    - tape drive dialog: writable tapes, a new (scratch) tape or a copy of
+      a template tape as medium, the volume limits of the drive (capacity,
+      max. blocks, early warning distance) under Advanced.
+    - hardware view: load and unload the tape of a drive, also while the
+      VM runs; a loaded writable tape is marked, and so is a drive of a
+      running VM whose tape the guest unloaded.
+    - storage: 'Create Tape' in the ISO and tape images view, tape images
+      shown with the format AWSTAPE.
+
+ -- Yvan Janssens <yvanj@cyber.gent>  Thu, 26 Nov 2026 11:30:00 +0100
+
 pve-manager (9.3.1+s390x1) trixie; urgency=medium
 
   * s390x port, rebased onto 9.3.1:
