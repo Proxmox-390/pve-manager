@@ -113,16 +113,22 @@ Ext.define('PVE.qemu.TapeInputPanel', {
         if (values.ident && values.ident !== '__default__') {
             tape.ident = values.ident;
         }
-        // an empty drive too: it then takes writable tapes while the VM runs. Without the
-        // privilege to change it (field disabled), the write access stays.
+        // an empty drive too: the tapes loaded into it are writable. Without the privilege to
+        // change it (field disabled), the write access stays.
         if (values.rw ?? me.currentRw) {
             tape.rw = 1;
         }
         // the volume limits of the drive, empty = the default
+        // a size that is no whole MiB stays exact while its rounded field is not changed
+        let original = PVE.qemu.S390xTape.sizesInBytes(me.originalSizes ?? {});
         for (const key of ['capacity', 'eot-margin']) {
-            if (values[key]) {
-                tape[key] = PVE.qemu.S390xTape.printSize(values[key]);
+            if (!values[key]) {
+                continue;
             }
+            let unchanged =
+                original[key] !== undefined &&
+                parseInt(values[key], 10) === PVE.qemu.S390xTape.parseSizeMiB(original[key]);
+            tape[key] = unchanged ? original[key] : PVE.qemu.S390xTape.printSize(values[key]);
         }
         for (const key of ['max-blocks', 'eot-margin-blocks']) {
             if (values[key]) {
@@ -158,6 +164,7 @@ Ext.define('PVE.qemu.TapeInputPanel', {
         let tape = PVE.Parser.parsePropertyString(value, 'file');
         let loaded = tape.file !== 'none';
         me.currentRw = PVE.qemu.S390xTape.isWritable(tape);
+        me.originalSizes = { capacity: tape.capacity, 'eot-margin': tape['eot-margin'] };
         let values = {
             mediaType: loaded ? 'image' : 'none',
             tapeimage: loaded ? tape.file : undefined,
@@ -377,7 +384,7 @@ Ext.define('PVE.qemu.TapeInputPanel', {
                 xtype: 'displayfield',
                 userCls: 'pmx-hint',
                 value: gettext(
-                    'The tape can be changed while the VM runs. The write access and the other settings of the drive apply at the next start.',
+                    'The tape and its write access can be changed while the VM runs (the tape is remounted in the guest), the other settings apply at the next start.',
                 ),
             },
         ];

@@ -127,6 +127,95 @@ Ext.define('PVE.qemu.S390xTape', {
     },
 });
 
+// The tape images of all storages of a node with ISO images, e.g. the source of a copy.
+Ext.define('PVE.form.TapeImageSelector', {
+    extend: 'Proxmox.form.ComboGrid',
+    alias: 'widget.pveTapeImageSelector',
+
+    nodename: undefined,
+
+    valueField: 'volid',
+    displayField: 'volid',
+    editable: true,
+    anyMatch: true,
+    forceSelection: true,
+    queryMode: 'local',
+
+    listConfig: {
+        width: 600,
+        columns: [
+            {
+                header: gettext('Tape image'),
+                dataIndex: 'volid',
+                flex: 1,
+                renderer: Ext.htmlEncode,
+            },
+            {
+                header: gettext('Size'),
+                dataIndex: 'size',
+                width: 100,
+                renderer: Proxmox.Utils.format_size,
+            },
+        ],
+    },
+
+    loadImages: function () {
+        let me = this;
+        let images = [];
+        let done = () => {
+            if (!me.isDestroyed) {
+                me.getStore().loadData(images);
+            }
+        };
+        Proxmox.Utils.API2Request({
+            url: `/nodes/${me.nodename}/storage`,
+            params: { enabled: 1, content: 'iso' },
+            method: 'GET',
+            success: ({ result }) => {
+                let storages = result.data ?? [];
+                let pending = storages.length;
+                if (!pending) {
+                    done();
+                    return;
+                }
+                let finish = () => {
+                    if (--pending === 0) {
+                        done();
+                    }
+                };
+                storages.forEach(({ storage }) =>
+                    Proxmox.Utils.API2Request({
+                        url: `/nodes/${me.nodename}/storage/${storage}/content`,
+                        params: { content: 'iso' },
+                        method: 'GET',
+                        success: ({ result: content }) => {
+                            images.push(
+                                ...(content.data ?? []).filter((v) =>
+                                    PVE.qemu.S390xMedia.isTapeImage(v.volid),
+                                ),
+                            );
+                            finish();
+                        },
+                        failure: finish,
+                    }),
+                );
+            },
+        });
+    },
+
+    initComponent: function () {
+        let me = this;
+        me.store = Ext.create('Ext.data.Store', {
+            fields: ['volid', 'size'],
+            sorters: 'volid',
+        });
+        me.callParent();
+        if (me.nodename) {
+            me.loadImages();
+        }
+    },
+});
+
 // The storage, name and optional source of a new tape. Used by the tape drive dialog and the
 // storage content view.
 Ext.define('PVE.form.TapeCreateFields', {
@@ -181,9 +270,6 @@ Ext.define('PVE.form.TapeCreateFields', {
                 nodename: me.nodename,
                 autoSelect: true,
                 allowBlank: false,
-                listeners: {
-                    change: (field, value) => me.down('field[name=tapesource]').setStorage(value),
-                },
             });
         }
         me.items.push(
@@ -206,32 +292,24 @@ Ext.define('PVE.form.TapeCreateFields', {
                 },
             },
             {
-                xtype: 'pveFileSelector',
+                xtype: 'pveTapeImageSelector',
                 name: 'tapesource',
                 submitValue: false,
                 fieldLabel: gettext('Copy of'),
                 ...labels,
-                storageContent: 'iso',
                 nodename: me.nodename,
-                tapeImages: true,
-                filter: (rec) => PVE.qemu.S390xMedia.isTapeImage(rec.data.volid),
                 allowBlank: true,
                 emptyText: gettext('None (empty tape)'),
                 autoEl: {
                     tag: 'div',
                     'data-qtip': gettext(
-                        'Empty: a blank scratch tape, which the guest initialises (labels) when it first writes to it. Or a copy of a tape of this storage, for example a template tape.',
+                        'Empty: a blank scratch tape, which the guest initialises (labels) when it first writes to it. Or a copy of a tape of any storage of the node, for example a template tape.',
                     ),
                 },
             },
         );
 
         me.callParent();
-
-        if (me.storage) {
-            // the file selector loads the content of a storage it changes to
-            me.on('afterrender', () => me.down('field[name=tapesource]').setStorage(me.storage));
-        }
     },
 });
 
@@ -368,7 +446,7 @@ Ext.define('PVE.qemu.TapeLoadInputPanel', {
                 userCls: 'pmx-hint',
                 hidden: true,
                 value: gettext(
-                    'The write access of a drive cannot change while the VM runs: this change, the tape included, applies at the next start.',
+                    'Applied at once: the tape is remounted in the guest (unloaded and loaded again at the load point) with the new write access.',
                 ),
             },
         ];
@@ -444,7 +522,7 @@ Ext.define('PVE.qemu.S390xTapeActions', {
                 if (button !== 'yes') {
                     return;
                 }
-                // the drive keeps its write access, which cannot change while the VM runs
+                // the drive keeps its write access, for the next tape loaded
                 let empty = { ...PVE.qemu.S390xTape.sizesInBytes(tape), file: 'none' };
                 Proxmox.Utils.API2Request({
                     url,
