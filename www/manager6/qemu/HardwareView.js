@@ -838,6 +838,65 @@ Ext.define('PVE.qemu.HardwareView', {
             apiurl: '/api2/extjs/' + baseurl,
         });
 
+        // s390x: load and unload the tape of a tape drive, also while the VM runs
+        let selectedTape = () => {
+            let rec = sm.getSelection()[0];
+            if (!rec?.data.key.match(/^tape\d+$/)) {
+                return undefined;
+            }
+            // the pending value, which a running VM gets with the next medium change
+            return { confid: rec.data.key, value: me.getObjectValue(rec.data.key, '', true) };
+        };
+        let tapeLoaded = (value) =>
+            !!value && PVE.Parser.parsePropertyString(value, 'file').file !== 'none';
+        let tape_btn = new Ext.button.Button({
+            text: gettext('Tape'),
+            iconCls: 'fa fa-film',
+            hidden: !isS390x,
+            disabled: true,
+            menu: {
+                items: [
+                    {
+                        text: gettext('Load tape') + '…',
+                        itemId: 'loadTape',
+                        iconCls: 'fa fa-fw fa-sign-in',
+                        handler: () => {
+                            let tape = selectedTape();
+                            if (!tape) {
+                                return;
+                            }
+                            Ext.create('PVE.qemu.TapeLoad', {
+                                autoShow: true,
+                                pveSelNode: me.pveSelNode,
+                                url: `/api2/extjs/${baseurl}`,
+                                confid: tape.confid,
+                                value: tape.value,
+                                listeners: {
+                                    destroy: () => me.reload(),
+                                },
+                            });
+                        },
+                    },
+                    {
+                        text: gettext('Unload tape'),
+                        itemId: 'unloadTape',
+                        iconCls: 'fa fa-fw fa-eject',
+                        handler: () => {
+                            let tape = selectedTape();
+                            if (!tape) {
+                                return;
+                            }
+                            PVE.qemu.S390xTapeActions.unload({
+                                url: `/${baseurl}`,
+                                ...tape,
+                                callback: () => me.reload(),
+                            });
+                        },
+                    },
+                ],
+            },
+        });
+
         let efidisk_menuitem = Ext.create('Ext.menu.Item', {
             text: gettext('EFI Disk'),
             iconCls: 'fa fa-fw fa-hdd-o black',
@@ -944,6 +1003,7 @@ Ext.define('PVE.qemu.HardwareView', {
                 edit_btn.disable();
                 diskaction_btn.disable();
                 revert_btn.disable();
+                tape_btn.disable();
                 return;
             }
             const { key, value } = rec.data;
@@ -1006,6 +1066,12 @@ Ext.define('PVE.qemu.HardwareView', {
             resize_menuitem.setTooltip(isCKD ? gettext('CKD volumes cannot be resized') : '');
 
             revert_btn.setDisabled(!pending);
+
+            let tape = selectedTape();
+            tape_btn.setDisabled(!tape || deleted || !cdromCap);
+            if (tape) {
+                tape_btn.down('#unloadTape').setDisabled(!tapeLoaded(tape.value));
+            }
         };
 
         let editorFactory = (classPath, extraOptions) => {
@@ -1175,6 +1241,7 @@ Ext.define('PVE.qemu.HardwareView', {
                 edit_btn,
                 diskaction_btn,
                 revert_btn,
+                tape_btn,
                 '->',
                 {
                     xtype: 'tbtext',
