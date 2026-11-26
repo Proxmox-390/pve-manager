@@ -1,3 +1,10 @@
+pve-manager (9.3.1+s390x6) trixie; urgency=medium
+
+  * s390x tapes: creating a blank tape works again ('Copy of' left empty
+    sent an empty source).
+
+ -- Yvan Janssens <yvanj@cyber.gent>  Thu, 26 Nov 2026 17:00:00 +0100
+
 pve-manager (9.3.1+s390x5) trixie; urgency=medium
 
   * s390x tapes: a change of the write access of a tape drive applies at
