@@ -244,7 +244,8 @@ Ext.define('PVE.form.TapeCreateFields', {
         return {
             storage,
             filename: PVE.qemu.S390xTape.fileName(name.getValue()),
-            source: me.down('field[name=tapesource]').getValue() || undefined,
+            // an empty grid combo box gives []
+            source: [me.down('field[name=tapesource]').getValue()].flat()[0] || undefined,
         };
     },
 
