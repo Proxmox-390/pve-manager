@@ -72,6 +72,45 @@ Ext.define('PVE.qemu.S390xTape', {
         let mode = PVE.qemu.S390xTape.isWritable(tape) ? gettext('writable') : gettext('read-only');
         return `${tape.file} (${mode})`;
     },
+
+    // How the drive of a running VM differs from its config, or undefined. 'status' is the entry
+    // of the drive in the 'tapes' of the VM status: loaded, file, read-only, and medium (the
+    // configured volume, if that is the file in the drive).
+    statusNote: function (value, status) {
+        if (!status) {
+            return undefined;
+        }
+        let tape = PVE.Parser.parsePropertyString(value ?? 'none', 'file');
+        let configured = !!tape.file && tape.file !== 'none';
+        // JSON booleans of the API: 0 or 1
+        let flag = (v) => v === true || `${v}` === '1';
+        if (!flag(status.loaded)) {
+            // the guest unloaded it (Rewind Unload)
+            return configured ? gettext('Not in the drive: unloaded by the guest') : undefined;
+        }
+        if (!status.medium) {
+            let file = (status.file ?? '').replace(/^.*\//, '');
+            return Ext.String.format(gettext('In the drive: {0}'), file);
+        }
+        let readOnly = flag(status['read-only']);
+        if (readOnly === PVE.qemu.S390xTape.isWritable(tape)) {
+            return readOnly
+                ? gettext('Write-protected in the drive')
+                : gettext('Writable in the drive');
+        }
+        return undefined;
+    },
+
+    // The row of a tape drive in the hardware view: the config, and how the drive of the running
+    // VM differs.
+    renderDrive: function (value, key, status) {
+        let text = PVE.qemu.S390xMedia.renderTape(value, key);
+        let note = PVE.qemu.S390xTape.statusNote(value, status);
+        if (note) {
+            text += ` <i class="fa fa-exclamation-triangle warning"></i> ${Ext.htmlEncode(note)}`;
+        }
+        return text;
+    },
 });
 
 // The storage, name and optional source of a new tape. Used by the tape drive dialog and the
@@ -246,16 +285,23 @@ Ext.define('PVE.qemu.TapeLoadInputPanel', {
 
     confid: undefined,
     nodename: undefined,
-    // the parsed config value of the drive
+    // the config value of the drive, parsed in 'tape'
+    value: undefined,
     tape: undefined,
+    // the state of the drive of a running VM (see PVE.qemu.S390xTape.statusNote)
+    status: undefined,
+    running: false,
 
     onGetValues: function (values) {
         let me = this;
         let tape = { ...me.tape, file: values.tapeimage };
-        if (values.rw) {
-            tape.rw = 1;
-        } else {
-            delete tape.rw;
+        // without the privilege to change it, the write access stays
+        if (values.rw !== undefined) {
+            if (values.rw) {
+                tape.rw = 1;
+            } else {
+                delete tape.rw;
+            }
         }
         return { [me.confid]: PVE.Parser.printPropertyString(tape, 'file') };
     },
@@ -264,11 +310,17 @@ Ext.define('PVE.qemu.TapeLoadInputPanel', {
         let me = this;
         let loaded = me.tape.file && me.tape.file !== 'none';
 
+        let loadedText = PVE.qemu.S390xTape.renderMedium(me.tape);
+        let note = PVE.qemu.S390xTape.statusNote(me.value, me.status);
+        if (note) {
+            loadedText += ` - ${note}`;
+        }
+
         me.items = [
             {
                 xtype: 'displayfield',
                 fieldLabel: gettext('Loaded'),
-                value: Ext.htmlEncode(PVE.qemu.S390xTape.renderMedium(me.tape)),
+                value: Ext.htmlEncode(loadedText),
             },
             {
                 xtype: 'pveIsoSelector',
@@ -277,7 +329,6 @@ Ext.define('PVE.qemu.TapeLoadInputPanel', {
                 fileFilter: (rec) => PVE.qemu.S390xMedia.isTapeImage(rec.data.volid),
                 fileLabel: gettext('Tape image'),
                 tapeImages: true,
-                value: loaded ? me.tape.file : undefined,
             },
             {
                 xtype: 'proxmoxcheckbox',
@@ -288,10 +339,32 @@ Ext.define('PVE.qemu.TapeLoadInputPanel', {
                 // writing to shared content of the storage, like an upload
                 disabled: !PVE.qemu.S390xTape.canWrite(),
                 uncheckedValue: 0,
+                listeners: {
+                    change: (field, value) =>
+                        me
+                            .down('#rwHint')
+                            .setHidden(
+                                !me.running || value === PVE.qemu.S390xTape.isWritable(me.tape),
+                            ),
+                },
+            },
+            {
+                xtype: 'displayfield',
+                itemId: 'rwHint',
+                userCls: 'pmx-hint',
+                hidden: true,
+                value: gettext(
+                    'The write access of a drive cannot change while the VM runs: this change, the tape included, applies at the next start.',
+                ),
             },
         ];
 
         me.callParent();
+
+        if (loaded) {
+            // offer the loaded tape, its storage selected
+            me.down('pveIsoSelector').setValue(me.tape.file);
+        }
     },
 });
 
@@ -302,8 +375,9 @@ Ext.define('PVE.qemu.TapeLoad', {
     width: 500,
 
     confid: undefined,
-    // the config value of the drive
+    // the config value of the drive, and its state if the VM runs
     value: undefined,
+    status: undefined,
 
     initComponent: function () {
         let me = this;
@@ -323,7 +397,10 @@ Ext.define('PVE.qemu.TapeLoad', {
                     xtype: 'pveQemuTapeLoadInputPanel',
                     confid: me.confid,
                     nodename,
+                    value: me.value,
                     tape,
+                    status: me.status,
+                    running: !!me.pveSelNode.data.running,
                 },
             ],
         });
@@ -353,8 +430,8 @@ Ext.define('PVE.qemu.S390xTapeActions', {
                 if (button !== 'yes') {
                     return;
                 }
+                // the drive keeps its write access, which cannot change while the VM runs
                 let empty = { ...tape, file: 'none' };
-                delete empty.rw;
                 Proxmox.Utils.API2Request({
                     url,
                     method: 'POST',

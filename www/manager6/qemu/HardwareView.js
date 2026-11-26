@@ -386,6 +386,8 @@ Ext.define('PVE.qemu.HardwareView', {
             };
         }
         // install media of s390x VMs
+        // the state of the tape drives of the running VM, from its status
+        let tapeStatus = {};
         for (let i = 0; i < PVE.qemu.S390xMedia.maxTapes; i++) {
             let confid = `tape${i}`;
             rows[confid] = {
@@ -395,7 +397,8 @@ Ext.define('PVE.qemu.HardwareView', {
                 editor: cdromCap ? 'PVE.qemu.TapeEdit' : undefined,
                 never_delete: !cdromCap,
                 header: gettext('Tape Drive') + ` (${confid})`,
-                renderer: (value) => PVE.qemu.S390xMedia.renderTape(value, confid),
+                renderer: (value) =>
+                    PVE.qemu.S390xTape.renderDrive(value, confid, tapeStatus[confid]),
             };
         }
         rows.netboot = {
@@ -871,6 +874,7 @@ Ext.define('PVE.qemu.HardwareView', {
                                 url: `/api2/extjs/${baseurl}`,
                                 confid: tape.confid,
                                 value: tape.value,
+                                status: tapeStatus[tape.confid],
                                 listeners: {
                                     destroy: () => me.reload(),
                                 },
@@ -1270,6 +1274,31 @@ Ext.define('PVE.qemu.HardwareView', {
         me.mon(me.getStore(), 'datachanged', set_button_status, me);
 
         if (isS390x) {
+            // the state of the tape drives of a running VM: the guest can unload a tape
+            me.mon(me.rstore, 'load', function () {
+                let hasTapes = me.rstore.getData().items.some(({ id }) => id.match(/^tape\d+$/));
+                if (!hasTapes || !me.pveSelNode.data.running) {
+                    if (Object.keys(tapeStatus).length) {
+                        tapeStatus = {};
+                        me.getView().refresh();
+                    }
+                    return;
+                }
+                Proxmox.Utils.API2Request({
+                    url: `/nodes/${nodename}/qemu/${vmid}/status/current`,
+                    method: 'GET',
+                    success: ({ result }) => {
+                        let tapes = result.data?.tapes ?? {};
+                        if (me.isDestroyed || Ext.encode(tapes) === Ext.encode(tapeStatus)) {
+                            return;
+                        }
+                        tapeStatus = tapes;
+                        me.getView().refresh();
+                        set_button_status();
+                    },
+                });
+            });
+
             // OS type rule: only mainframe OSes have the integrated 3270 console
             me.mon(me.rstore, 'load', function () {
                 let ostype = me.getObjectValue('ostype', undefined, true);
