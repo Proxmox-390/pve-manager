@@ -34,6 +34,20 @@ Ext.define('PVE.qemu.S390xTape', {
     // in bytes: the config shows it with a unit again ('64M')
     printSize: (mib) => `${mib * 1024 * 1024}`,
 
+    // The drive config 'tape' (parsed) with its volume sizes in bytes, to be printed again: the
+    // config takes bytes or a unit, and any other form would read as another size.
+    sizesInBytes: function (tape) {
+        let res = { ...tape };
+        for (const key of ['capacity', 'eot-margin']) {
+            let match = /^(\d+)(?:([KMGT])(?:iB)?)?$/.exec(`${res[key] ?? ''}`);
+            if (match) {
+                let exponent = { K: 1, M: 2, G: 3, T: 4 }[match[2]] ?? 0;
+                res[key] = `${parseInt(match[1], 10) * 1024 ** exponent}`;
+            }
+        }
+        return res;
+    },
+
     // Create the tape image 'filename' (with '.aws') on a storage, empty or a copy of the tape
     // 'source', in a task. 'success' gets the volume ID of the new tape once the task is done.
     createTape: function ({ nodename, storage, filename, source, success, failure }) {
@@ -294,7 +308,7 @@ Ext.define('PVE.qemu.TapeLoadInputPanel', {
 
     onGetValues: function (values) {
         let me = this;
-        let tape = { ...me.tape, file: values.tapeimage };
+        let tape = { ...PVE.qemu.S390xTape.sizesInBytes(me.tape), file: values.tapeimage };
         // without the privilege to change it, the write access stays
         if (values.rw !== undefined) {
             if (values.rw) {
@@ -431,7 +445,7 @@ Ext.define('PVE.qemu.S390xTapeActions', {
                     return;
                 }
                 // the drive keeps its write access, which cannot change while the VM runs
-                let empty = { ...tape, file: 'none' };
+                let empty = { ...PVE.qemu.S390xTape.sizesInBytes(tape), file: 'none' };
                 Proxmox.Utils.API2Request({
                     url,
                     method: 'POST',
