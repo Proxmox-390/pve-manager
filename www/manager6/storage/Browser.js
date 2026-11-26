@@ -95,9 +95,11 @@ Ext.define('PVE.storage.Browser', {
                 });
             }
             if (contents.includes('iso')) {
+                // s390x: the tape images (AWSTAPE) of the tape drives are ISO images too
+                let isS390x = PVE.qemu.Architecture.getNodeArchitecture(nodename) === 's390x';
                 me.items.push({
                     xtype: 'pveStorageContentView',
-                    title: gettext('ISO Images'),
+                    title: isS390x ? gettext('ISO and Tape Images') : gettext('ISO Images'),
                     iconCls: 'pve-itype-treelist-item-icon-cdrom',
                     itemId: 'contentIso',
                     content: 'iso',
@@ -105,6 +107,27 @@ Ext.define('PVE.storage.Browser', {
                     enableUploadButton: enableUpload,
                     enableDownloadUrlButton: enableDownloadUrl,
                     useUploadButton: true,
+                    tbar: isS390x
+                        ? [
+                              {
+                                  xtype: 'button',
+                                  text: gettext('Create Tape'),
+                                  iconCls: 'fa fa-film',
+                                  disabled: !enableUpload,
+                                  handler: function () {
+                                      let view = this.up('pveStorageContentView');
+                                      Ext.create('PVE.window.TapeCreate', {
+                                          autoShow: true,
+                                          nodename,
+                                          storage: storeid,
+                                          taskDone: () => view.store.load(),
+                                      });
+                                  },
+                              },
+                          ]
+                        : undefined,
+                    showColumns: ['name', 'date', 'format', 'size'],
+                    tapeImages: isS390x,
                 });
             }
             if (contents.includes('vztmpl')) {

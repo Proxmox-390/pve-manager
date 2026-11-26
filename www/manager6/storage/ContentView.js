@@ -150,6 +150,11 @@ Ext.define(
                     header: gettext('Format'),
                     width: 100,
                     dataIndex: 'format',
+                    // s390x: tape images are ISO images of the format AWSTAPE
+                    renderer: (value, meta, rec) =>
+                        me.tapeImages && PVE.qemu.S390xMedia.isTapeImage(rec.data.volid)
+                            ? 'AWSTAPE'
+                            : Ext.htmlEncode(value),
                 },
                 size: {
                     header: gettext('Size'),
