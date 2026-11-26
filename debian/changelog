@@ -1,3 +1,12 @@
+pve-manager (9.3.1+s390x5) trixie; urgency=medium
+
+  * s390x tapes: a change of the write access of a tape drive applies at
+    once on a running VM (the tape is remounted in the guest); a new tape
+    can be a copy of a tape of any storage of the node; volume sizes that
+    are no whole MiB stay exact when the tape drive is edited.
+
+ -- Yvan Janssens <yvanj@cyber.gent>  Thu, 26 Nov 2026 16:00:00 +0100
+
 pve-manager (9.3.1+s390x4) trixie; urgency=medium
 
   * s390x: AWS tapes in the GUI:
