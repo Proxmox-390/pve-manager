@@ -302,6 +302,7 @@ JSSRC= 							\
 	qemu/SclpLineModeConsole.js			\
 	qemu/SclpSyslogEdit.js				\
 	qemu/S390xInstallMedia.js			\
+	qemu/S390xTape.js			\
 	qemu/SSHKey.js					\
 	qemu/ScsiHwEdit.js				\
 	qemu/SharedFolderEdit.js			\

@@ -1,0 +1,381 @@
+// AWS tapes of s390x VMs: the limits of a tape drive, new (scratch) tapes, and loading and
+// unloading the medium of a tape drive. Tape images (AWSTAPE, '.aws') are ISO images of a
+// storage, shared media like ISOs.
+
+Ext.define('PVE.qemu.S390xTape', {
+    singleton: true,
+
+    // A tape name: the characters of storage file names, not starting with a dot; '.aws' is
+    // added if missing.
+    nameRegex: /^[a-zA-Z0-9_+-][a-zA-Z0-9_.+-]*$/,
+
+    fileName: (name) => (/\.aws$/i.test(name) ? name : `${name}.aws`),
+
+    // The block ID of the 3480 and 3490 identities numbers 22 bits of blocks, that of the
+    // others 32 bits: the most blocks and tape marks a volume can hold.
+    maxBlocks: (ident) => (['3480', '3490'].includes(ident) ? 4194303 : 4294967295),
+
+    // 'rw' of the drive config: the guest can write to the tape
+    isWritable: (tape) => PVE.Parser.parseBoolean(tape?.rw, false),
+
+    // Writable tapes change shared content of their storage: needs the privilege of an upload.
+    canWrite: () => !!Ext.state.Manager.get('GuiCap').storage['Datastore.AllocateTemplate'],
+
+    // A volume size of the config ('800M', '2G', bytes without a unit) in MiB, for the fields.
+    parseSizeMiB: function (value) {
+        let match = /^(\d+(?:\.\d+)?)([KMGT])?$/i.exec(`${value ?? ''}`);
+        if (!match) {
+            return undefined;
+        }
+        let exponent = { K: 1, M: 2, G: 3, T: 4 }[match[2]?.toUpperCase()] ?? 0;
+        return Math.ceil((parseFloat(match[1]) * 1024 ** exponent) / 1024 ** 2);
+    },
+
+    // in bytes: the config shows it with a unit again ('64M')
+    printSize: (mib) => `${mib * 1024 * 1024}`,
+
+    // Create the tape image 'filename' (with '.aws') on a storage, empty or a copy of the tape
+    // 'source', in a task. 'success' gets the volume ID of the new tape once the task is done.
+    createTape: function ({ nodename, storage, filename, source, success, failure }) {
+        let params = { filename };
+        if (source) {
+            params.source = source;
+        }
+        Proxmox.Utils.API2Request({
+            url: `/nodes/${nodename}/storage/${storage}/tape`,
+            method: 'POST',
+            params,
+            success: ({ result }) =>
+                Ext.create('Proxmox.window.TaskProgress', {
+                    autoShow: true,
+                    upid: result.data,
+                    taskDone: (ok) => {
+                        if (ok) {
+                            success(`${storage}:iso/${filename}`);
+                        } else {
+                            failure?.();
+                        }
+                    },
+                }),
+            failure: (response) => {
+                Ext.Msg.alert(gettext('Error'), response.htmlStatus);
+                failure?.(response);
+            },
+        });
+    },
+
+    // The medium text of a tape drive: the volume and whether it is writable.
+    renderMedium: function (tape) {
+        if (!tape.file || tape.file === 'none') {
+            return gettext('No tape loaded');
+        }
+        let mode = PVE.qemu.S390xTape.isWritable(tape) ? gettext('writable') : gettext('read-only');
+        return `${tape.file} (${mode})`;
+    },
+});
+
+// The storage, name and optional source of a new tape. Used by the tape drive dialog and the
+// storage content view.
+Ext.define('PVE.form.TapeCreateFields', {
+    extend: 'Ext.container.Container',
+    alias: 'widget.pveTapeCreateFields',
+
+    nodename: undefined,
+    // a fixed storage (content view) instead of a storage selector
+    storage: undefined,
+    labelWidth: undefined,
+    labelAlign: undefined,
+
+    layout: {
+        type: 'vbox',
+        align: 'stretch',
+    },
+
+    // { storage, filename, source } or undefined while invalid
+    getTape: function () {
+        let me = this;
+        let name = me.down('field[name=tapename]');
+        let storage = me.storage ?? me.down('field[name=tapestorage]')?.getValue();
+        if (!name.isValid() || !storage) {
+            return undefined;
+        }
+        return {
+            storage,
+            filename: PVE.qemu.S390xTape.fileName(name.getValue()),
+            source: me.down('field[name=tapesource]').getValue() || undefined,
+        };
+    },
+
+    setDisabled: function (disabled) {
+        let me = this;
+        me.query('field').forEach((field) => field.setDisabled(disabled));
+        return me.callParent([disabled]);
+    },
+
+    initComponent: function () {
+        let me = this;
+
+        let labels = { labelWidth: me.labelWidth, labelAlign: me.labelAlign };
+        me.items = [];
+        if (!me.storage) {
+            me.items.push({
+                xtype: 'pveStorageSelector',
+                name: 'tapestorage',
+                submitValue: false,
+                fieldLabel: gettext('Storage'),
+                ...labels,
+                storageContent: 'iso',
+                nodename: me.nodename,
+                autoSelect: true,
+                allowBlank: false,
+                listeners: {
+                    change: (field, value) => me.down('field[name=tapesource]').setStorage(value),
+                },
+            });
+        }
+        me.items.push(
+            {
+                xtype: 'proxmoxtextfield',
+                name: 'tapename',
+                submitValue: false,
+                fieldLabel: gettext('Tape name'),
+                ...labels,
+                emptyText: 'SCRATCH1.aws',
+                allowBlank: false,
+                maxLength: 200,
+                regex: PVE.qemu.S390xTape.nameRegex,
+                regexText: gettext('Letters, digits and - . + _ only'),
+                autoEl: {
+                    tag: 'div',
+                    'data-qtip': gettext(
+                        "The file name of the tape image, '.aws' is added if missing.",
+                    ),
+                },
+            },
+            {
+                xtype: 'pveFileSelector',
+                name: 'tapesource',
+                submitValue: false,
+                fieldLabel: gettext('Copy of'),
+                ...labels,
+                storageContent: 'iso',
+                nodename: me.nodename,
+                tapeImages: true,
+                filter: (rec) => PVE.qemu.S390xMedia.isTapeImage(rec.data.volid),
+                allowBlank: true,
+                emptyText: gettext('None (empty tape)'),
+                autoEl: {
+                    tag: 'div',
+                    'data-qtip': gettext(
+                        'Empty: a blank scratch tape, which the guest initialises (labels) when it first writes to it. Or a copy of a tape of this storage, for example a template tape.',
+                    ),
+                },
+            },
+        );
+
+        me.callParent();
+
+        if (me.storage) {
+            // the file selector loads the content of a storage it changes to
+            me.on('afterrender', () => me.down('field[name=tapesource]').setStorage(me.storage));
+        }
+    },
+});
+
+// Create a tape image on a storage (content view of the ISO and tape images of s390x nodes).
+Ext.define('PVE.window.TapeCreate', {
+    extend: 'Proxmox.window.Edit',
+    alias: 'widget.pveTapeCreateWindow',
+
+    subject: gettext('Tape'),
+    isCreate: true,
+    method: 'POST',
+    showProgress: true,
+    width: 450,
+
+    nodename: undefined,
+    storage: undefined,
+
+    initComponent: function () {
+        let me = this;
+
+        if (!me.nodename) {
+            throw 'no node name specified';
+        }
+
+        me.url = `/nodes/${me.nodename}/storage/${me.storage}/tape`;
+        me.items = [
+            {
+                xtype: 'inputpanel',
+                onGetValues: () => {
+                    let tape = me.down('pveTapeCreateFields').getTape();
+                    let res = { filename: tape?.filename };
+                    if (tape?.source) {
+                        res.source = tape.source;
+                    }
+                    return res;
+                },
+                items: [
+                    {
+                        xtype: 'pveTapeCreateFields',
+                        nodename: me.nodename,
+                        storage: me.storage,
+                    },
+                    {
+                        xtype: 'displayfield',
+                        userCls: 'pmx-hint',
+                        value: gettext(
+                            'Load it writable into a tape drive of a VM (Hardware → Tape) for the guest to write to it.',
+                        ),
+                    },
+                ],
+            },
+        ];
+
+        me.callParent();
+    },
+});
+
+// Load a tape into a drive, or change it, also while the VM runs: medium and write access.
+// The drive settings (address, type, volume limits) stay as they are.
+Ext.define('PVE.qemu.TapeLoadInputPanel', {
+    extend: 'Proxmox.panel.InputPanel',
+    alias: 'widget.pveQemuTapeLoadInputPanel',
+
+    onlineHelp: 'qm_virtual_machines_settings',
+
+    confid: undefined,
+    nodename: undefined,
+    // the parsed config value of the drive
+    tape: undefined,
+
+    onGetValues: function (values) {
+        let me = this;
+        let tape = { ...me.tape, file: values.tapeimage };
+        if (values.rw) {
+            tape.rw = 1;
+        } else {
+            delete tape.rw;
+        }
+        return { [me.confid]: PVE.Parser.printPropertyString(tape, 'file') };
+    },
+
+    initComponent: function () {
+        let me = this;
+        let loaded = me.tape.file && me.tape.file !== 'none';
+
+        me.items = [
+            {
+                xtype: 'displayfield',
+                fieldLabel: gettext('Loaded'),
+                value: Ext.htmlEncode(PVE.qemu.S390xTape.renderMedium(me.tape)),
+            },
+            {
+                xtype: 'pveIsoSelector',
+                name: 'tapeimage',
+                nodename: me.nodename,
+                fileFilter: (rec) => PVE.qemu.S390xMedia.isTapeImage(rec.data.volid),
+                fileLabel: gettext('Tape image'),
+                tapeImages: true,
+                value: loaded ? me.tape.file : undefined,
+            },
+            {
+                xtype: 'proxmoxcheckbox',
+                name: 'rw',
+                fieldLabel: gettext('Writable'),
+                boxLabel: gettext('The guest can write to the tape'),
+                checked: PVE.qemu.S390xTape.isWritable(me.tape),
+                // writing to shared content of the storage, like an upload
+                disabled: !PVE.qemu.S390xTape.canWrite(),
+                uncheckedValue: 0,
+            },
+        ];
+
+        me.callParent();
+    },
+});
+
+Ext.define('PVE.qemu.TapeLoad', {
+    extend: 'Proxmox.window.Edit',
+
+    backgroundDelay: 5,
+    width: 500,
+
+    confid: undefined,
+    // the config value of the drive
+    value: undefined,
+
+    initComponent: function () {
+        let me = this;
+
+        let nodename = me.pveSelNode.data.node;
+        if (!nodename) {
+            throw 'no node name specified';
+        }
+        let tape = PVE.Parser.parsePropertyString(me.value ?? 'none', 'file');
+
+        Ext.apply(me, {
+            title: `${gettext('Load tape')}: ${me.confid}`,
+            isCreate: false,
+            submitText: gettext('Load'),
+            items: [
+                {
+                    xtype: 'pveQemuTapeLoadInputPanel',
+                    confid: me.confid,
+                    nodename,
+                    tape,
+                },
+            ],
+        });
+
+        me.callParent();
+    },
+});
+
+Ext.define('PVE.qemu.S390xTapeActions', {
+    singleton: true,
+
+    // Unload the tape of drive 'confid' (config value 'value') of the VM at 'url' (the config
+    // API URL). The drive stays, empty.
+    unload: function ({ url, confid, value, callback }) {
+        let tape = PVE.Parser.parsePropertyString(value ?? 'none', 'file');
+        if (!tape.file || tape.file === 'none') {
+            return;
+        }
+        Ext.Msg.confirm(
+            gettext('Confirm'),
+            Ext.String.format(
+                gettext('Unload the tape {0} from {1}?'),
+                `'${Ext.htmlEncode(tape.file)}'`,
+                confid,
+            ),
+            (button) => {
+                if (button !== 'yes') {
+                    return;
+                }
+                let empty = { ...tape, file: 'none' };
+                delete empty.rw;
+                Proxmox.Utils.API2Request({
+                    url,
+                    method: 'POST',
+                    params: {
+                        [confid]: PVE.Parser.printPropertyString(empty, 'file'),
+                        background_delay: 5,
+                    },
+                    success: ({ result }) => {
+                        if (result.data) {
+                            Ext.create('Proxmox.window.TaskProgress', {
+                                autoShow: true,
+                                upid: result.data,
+                                taskDone: callback,
+                            });
+                        } else {
+                            callback?.();
+                        }
+                    },
+                    failure: (response) => Ext.Msg.alert(gettext('Error'), response.htmlStatus),
+                });
+            },
+        );
+    },
+});

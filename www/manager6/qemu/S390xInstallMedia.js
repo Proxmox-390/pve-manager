@@ -39,6 +39,9 @@ Ext.define('PVE.qemu.S390xMedia', {
     renderTape: function (value, key) {
         let tape = PVE.Parser.parsePropertyString(value ?? '', 'file');
         let medium = tape.file === 'none' ? gettext('empty') : tape.file;
+        if (tape.file !== 'none' && PVE.qemu.S390xTape.isWritable(tape)) {
+            medium += ` (${gettext('writable')})`;
+        }
         if (tape['import-from']) {
             medium = tape['import-from'].replace(/^.*\//, '');
         }
@@ -68,17 +71,63 @@ Ext.define('PVE.qemu.TapeInputPanel', {
 
     confid: undefined,
 
+    viewModel: {
+        data: {
+            mediaType: 'image',
+            ident: '__default__',
+            canWrite: false,
+        },
+        formulas: {
+            isImage: (get) => get('mediaType') === 'image',
+            isNew: (get) => get('mediaType') === 'new',
+            hasMedium: (get) => get('mediaType') !== 'none',
+            blockLimit: (get) => PVE.qemu.S390xTape.maxBlocks(get('ident')),
+        },
+    },
+
+    // the volume ID of a new tape, created before the config is changed (see PVE.qemu.TapeEdit)
+    newTapeVolid: undefined,
+
+    // { storage, filename } of the new tape to create, if that medium is selected
+    getNewTape: function () {
+        let me = this;
+        if (me.getViewModel().get('mediaType') !== 'new') {
+            return undefined;
+        }
+        return me.down('pveTapeCreateFields').getTape();
+    },
+
     onGetValues: function (values) {
         let me = this;
         let confid = me.confid || values.confid;
-        let tape = {
-            file: values.mediaType === 'image' ? values.tapeimage : 'none',
-        };
+        let file = 'none';
+        if (values.mediaType === 'image') {
+            file = values.tapeimage;
+        } else if (values.mediaType === 'new') {
+            file = me.newTapeVolid;
+        }
+        let tape = { file };
         if (values.devno) {
             tape.devno = values.devno;
         }
         if (values.ident && values.ident !== '__default__') {
             tape.ident = values.ident;
+        }
+        // an empty drive too: it then takes writable tapes while the VM runs. Without the
+        // privilege to change it (field disabled), the write access stays.
+        if (values.rw ?? me.currentRw) {
+            tape.rw = 1;
+        }
+        // the volume limits of the drive, empty = the default
+        for (const key of ['capacity', 'eot-margin']) {
+            if (values[key]) {
+                tape[key] = PVE.qemu.S390xTape.printSize(values[key]);
+            }
+        }
+        for (const key of ['max-blocks', 'eot-margin-blocks']) {
+            if (values[key]) {
+                tape[key] = values[key];
+            }
         }
         return { [confid]: PVE.Parser.printPropertyString(tape, 'file') };
     },
@@ -107,17 +156,48 @@ Ext.define('PVE.qemu.TapeInputPanel', {
     setTape: function (value) {
         let me = this;
         let tape = PVE.Parser.parsePropertyString(value, 'file');
-        me.setValues({
-            mediaType: tape.file === 'none' ? 'none' : 'image',
-            tapeimage: tape.file === 'none' ? undefined : tape.file,
+        let loaded = tape.file !== 'none';
+        me.currentRw = PVE.qemu.S390xTape.isWritable(tape);
+        let values = {
+            mediaType: loaded ? 'image' : 'none',
+            tapeimage: loaded ? tape.file : undefined,
+            rw: PVE.qemu.S390xTape.isWritable(tape),
             // without one, the drive has the default address of its index
             devno: tape.devno ?? PVE.qemu.S390xMedia.defaultTapeDevno(me.confid),
             ident: tape.ident ?? '__default__',
-        });
+            'max-blocks': tape['max-blocks'],
+            'eot-margin-blocks': tape['eot-margin-blocks'],
+        };
+        for (const key of ['capacity', 'eot-margin']) {
+            values[key] = PVE.qemu.S390xTape.parseSizeMiB(tape[key]);
+        }
+        me.setValues(values);
     },
 
     initComponent: function () {
         let me = this;
+        let caps = Ext.state.Manager.get('GuiCap');
+
+        // the radio buttons of the media switch the fields
+        let mediaRadio = (inputValue, boxLabel, extra) => ({
+            xtype: 'radiofield',
+            name: 'mediaType',
+            inputValue,
+            boxLabel,
+            listeners: {
+                change: (field, value) => {
+                    if (value) {
+                        me.getViewModel().set('mediaType', inputValue);
+                        me.getViewModel().notify();
+                        if (inputValue === 'new') {
+                            // a new tape is for the guest to write to
+                            me.down('field[name=rw]').setValue(true);
+                        }
+                    }
+                },
+            },
+            ...extra,
+        });
 
         let items = [];
         if (!me.confid) {
@@ -130,22 +210,7 @@ Ext.define('PVE.qemu.TapeInputPanel', {
             });
         }
         items.push(
-            {
-                xtype: 'radiofield',
-                name: 'mediaType',
-                inputValue: 'image',
-                boxLabel: gettext('Use tape image file (AWSTAPE)'),
-                checked: true,
-                listeners: {
-                    change: function (f, value) {
-                        let image = me.down('pveIsoSelector');
-                        image.setDisabled(!value);
-                        if (value) {
-                            image.validate();
-                        }
-                    },
-                },
-            },
+            mediaRadio('image', gettext('Use tape image file (AWSTAPE)'), { checked: true }),
             {
                 xtype: 'pveIsoSelector',
                 name: 'tapeimage',
@@ -153,12 +218,42 @@ Ext.define('PVE.qemu.TapeInputPanel', {
                 fileFilter: (rec) => PVE.qemu.S390xMedia.isTapeImage(rec.data.volid),
                 fileLabel: gettext('Tape image'),
                 tapeImages: true,
+                bind: {
+                    disabled: '{!isImage}',
+                    hidden: '{!isImage}',
+                },
             },
+            mediaRadio('new', gettext('Create a new tape (scratch tape)'), {
+                // like an upload of a tape image
+                disabled: !caps.storage['Datastore.AllocateTemplate'],
+            }),
             {
-                xtype: 'radiofield',
-                name: 'mediaType',
-                inputValue: 'none',
-                boxLabel: gettext('Empty drive'),
+                xtype: 'pveTapeCreateFields',
+                nodename: me.nodename,
+                labelAlign: 'right',
+                hidden: true,
+                disabled: true,
+                bind: {
+                    disabled: '{!isNew}',
+                    hidden: '{!isNew}',
+                },
+            },
+            mediaRadio('none', gettext('Empty drive')),
+            {
+                xtype: 'proxmoxcheckbox',
+                name: 'rw',
+                fieldLabel: gettext('Writable'),
+                boxLabel: gettext('The guest can write to the tape'),
+                uncheckedValue: 0,
+                bind: {
+                    disabled: '{!canWrite}',
+                },
+                autoEl: {
+                    tag: 'div',
+                    'data-qtip': gettext(
+                        'The write access of the drive, also when it is empty: it applies to the tapes loaded into it. A tape image is shared content of its storage: only one running VM can have it loaded while it is writable. Needs the privilege to upload to the storage.',
+                    ),
+                },
             },
             {
                 xtype: 'pveCcwDevnoField',
@@ -171,25 +266,125 @@ Ext.define('PVE.qemu.TapeInputPanel', {
         );
 
         me.items = items;
+
+        // The volume limits: empty is the default of the drive, the largest volume it can
+        // address (only the room on the storage limits the size then).
+        let checkLimits = () => me.query('field[isTapeLimit]').forEach((f) => f.validate());
+        let limitField = (config) => ({
+            xtype: 'proxmoxintegerfield',
+            isTapeLimit: true,
+            labelWidth: 140,
+            minValue: 1,
+            allowBlank: true,
+            deleteEmpty: false,
+            listeners: {
+                change: checkLimits,
+            },
+            ...config,
+        });
+        let effectiveBlockLimit = () => {
+            let maxBlocks = parseInt(me.down('field[name=max-blocks]').getValue(), 10);
+            return maxBlocks || me.getViewModel().get('blockLimit');
+        };
+
         me.advancedItems = [
             {
                 xtype: 'proxmoxKVComboBox',
                 name: 'ident',
                 fieldLabel: gettext('Drive type'),
+                labelWidth: 140,
                 value: '__default__',
                 deleteEmpty: false,
                 comboItems: PVE.qemu.S390xMedia.tapeIdents,
+                autoEl: {
+                    tag: 'div',
+                    'data-qtip': gettext(
+                        'The tape drive type reported to the guest. Some guests select their tape driver by it. The commands are those of a 3590 in any case.',
+                    ),
+                },
+                listeners: {
+                    change: (field, value) => {
+                        me.getViewModel().set('ident', value);
+                        me.getViewModel().notify();
+                        checkLimits();
+                    },
+                },
             },
+            limitField({
+                name: 'capacity',
+                fieldLabel: gettext('Capacity') + ' (MiB)',
+                emptyText: gettext('Unlimited'),
+                autoEl: {
+                    tag: 'div',
+                    'data-qtip': gettext(
+                        'The most AWS data the tape holds, like the length of a real cartridge. Default: unlimited, only the room on the storage limits it (a full storage ends a write with an error, without warning).',
+                    ),
+                },
+            }),
+            limitField({
+                name: 'max-blocks',
+                fieldLabel: gettext('Max. blocks'),
+                bind: {
+                    emptyText: '{blockLimit}',
+                    maxValue: '{blockLimit}',
+                },
+                autoEl: {
+                    tag: 'div',
+                    'data-qtip': gettext(
+                        'The most blocks and tape marks on the tape. Default and maximum: what the block ID of the drive type can number, 4294967295 (32 bits), 4194303 for 3480 and 3490 (22 bits).',
+                    ),
+                },
+            }),
+            limitField({
+                name: 'eot-margin',
+                fieldLabel: gettext('EOT margin') + ' (MiB)',
+                emptyText: gettext('Default'),
+                validator: function (value) {
+                    let capacity = parseInt(me.down('field[name=capacity]').getValue(), 10);
+                    if (value && !(capacity > parseInt(value, 10))) {
+                        return gettext('Needs a larger capacity');
+                    }
+                    return true;
+                },
+                autoEl: {
+                    tag: 'div',
+                    'data-qtip': gettext(
+                        'Logical end of tape (the early warning of a real cartridge) is reported this much before the capacity is reached: the guest then writes its trailer labels and continues on another tape. Only with a capacity. Default: 128 MiB, at most an eighth of the capacity.',
+                    ),
+                },
+            }),
+            limitField({
+                name: 'eot-margin-blocks',
+                fieldLabel: gettext('EOT margin (blocks)'),
+                emptyText: gettext('Default'),
+                validator: function (value) {
+                    if (value && parseInt(value, 10) >= effectiveBlockLimit()) {
+                        return Ext.String.format(
+                            gettext('Must be below the {0}-block limit'),
+                            effectiveBlockLimit(),
+                        );
+                    }
+                    return true;
+                },
+                autoEl: {
+                    tag: 'div',
+                    'data-qtip': gettext(
+                        'Logical end of tape is also reported this many blocks before the block limit. Default: 8192 blocks, at most an eighth of the limit.',
+                    ),
+                },
+            }),
             {
                 xtype: 'displayfield',
                 userCls: 'pmx-hint',
                 value: gettext(
-                    'The medium is read-only. It can be changed while the VM runs, the other settings apply at the next start.',
+                    'The tape can be changed while the VM runs. The write access and the other settings of the drive apply at the next start.',
                 ),
             },
         ];
 
         me.callParent();
+
+        me.getViewModel().set('canWrite', PVE.qemu.S390xTape.canWrite());
     },
 });
 
@@ -197,7 +392,37 @@ Ext.define('PVE.qemu.TapeEdit', {
     extend: 'Proxmox.window.Edit',
 
     backgroundDelay: 5,
-    width: 450,
+    width: 500,
+
+    // A new tape is created first (a task), then the drive gets it. If the config change fails,
+    // the new tape stays on the storage and is not created again when the dialog is submitted
+    // once more.
+    submit: function () {
+        let me = this;
+        let ipanel = me.down('pveQemuTapeInputPanel');
+        let newTape = ipanel.getNewTape();
+        let submitConfig = () => Proxmox.window.Edit.prototype.submit.call(me);
+        if (!newTape) {
+            submitConfig();
+            return;
+        }
+        let volid = `${newTape.storage}:iso/${newTape.filename}`;
+        if (ipanel.newTapeVolid === volid) {
+            submitConfig();
+            return;
+        }
+        me.mask(gettext('Creating tape') + '…');
+        PVE.qemu.S390xTape.createTape({
+            nodename: me.pveSelNode.data.node,
+            ...newTape,
+            success: (created) => {
+                me.unmask();
+                ipanel.newTapeVolid = created;
+                submitConfig();
+            },
+            failure: () => me.unmask(),
+        });
+    },
 
     initComponent: function () {
         let me = this;
