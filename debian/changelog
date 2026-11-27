@@ -1,3 +1,17 @@
+pve-manager (9.3.1+s390x9) trixie; urgency=medium
+
+  * s390x network devices: the kind comes first (qeth, VirtIO for Linux,
+    IUCV), then for IUCV its type: raw IP point-to-point as Linux uses it
+    (netiucv) or IUCV TCP/IP. Both take bridge, VLAN, firewall, MAC, peer
+    user ID, the guest's address and MTU; IUCV TCP/IP requires its network
+    configuration (address, gateway, DNS servers, host name, DNS domain),
+    checked in the dialog.
+  * s390x VM options: new 'IUCV' (what the IUCV instruction does without
+    IUCV network devices, the user ID of the VM).
+  * d/control: depend on qemu-server with the IUCV network devices.
+
+ -- Yvan Janssens <yvanj@cyber.gent>  Fri, 27 Nov 2026 11:45:23 +0000
+
 pve-manager (9.3.1+s390x6) trixie; urgency=medium
 
   * s390x tapes: creating a blank tape works again ('Copy of' left empty
