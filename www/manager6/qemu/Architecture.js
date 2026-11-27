@@ -218,9 +218,30 @@ Ext.define('PVE.qemu.Architecture', {
 
     // A network device config entry of an s390x VM. qeth adapters like the other CCW devices:
     // "0.0.0400-0.0.0402, qeth, bridge=vmbr0, MAC BC:24:11:C3:30:E4, firewall=1", the address
-    // (the read, write and data devices) first; other models (VirtIO) as they are.
+    // (the read, write and data devices) first; the IUCV types by their name, with the peer
+    // user ID and the address: "IUCV TCP/IP, TCPIP, 192.0.2.20/24, bridge=vmbr0, ..., MAC
+    // BC:24:11:C3:30:E5"; other models (VirtIO) as they are.
     renderS390xNetwork: function (value) {
         let parts = (value ?? '').split(',').filter((part) => !!part);
+        let iucv = parts[0]?.match(/^(iucv-net|iucv-tcpip)(?:=(\S+))?$/i);
+        if (iucv) {
+            let kind =
+                iucv[1].toLowerCase() === 'iucv-net'
+                    ? gettext('IUCV raw IP point-to-point')
+                    : gettext('IUCV TCP/IP');
+            let property = (key) =>
+                parts.find((part) => part.startsWith(`${key}=`))?.slice(key.length + 1);
+            let shown = ['iucv-peer', 'iucv-ip'];
+            let rest = parts
+                .slice(1)
+                .filter((part) => !shown.some((key) => part.startsWith(`${key}=`)));
+            if (iucv[2]) {
+                rest.push(`MAC ${iucv[2]}`);
+            }
+            let peer = (property('iucv-peer') ?? 'TCPIP').toUpperCase();
+            let address = property('iucv-ip') ?? gettext('no address');
+            return Ext.htmlEncode([kind, peer, address, ...rest].join(', '));
+        }
         let model = parts[0]?.match(/^qeth(?:=(\S+))?$/i);
         if (!model) {
             return Ext.htmlEncode(value ?? '');

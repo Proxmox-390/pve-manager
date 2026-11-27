@@ -11,6 +11,9 @@ Ext.define('PVE.form.NetworkCardSelector', {
 
     // On s390x, there are qeth adapters (OSA-Express) for all operating systems, and VirtIO for
     // Linux guests only: an OS-type rule (mainframe operating systems have no VirtIO drivers).
+    // IUCV comes last, provided by the hypervisor: 'iucv' stands for its two types (models), raw
+    // IP point-to-point as Linux uses it (iucv-net) and IUCV TCP/IP (iucv-tcpip), which the
+    // network device editor asks for separately.
     // 'configured' is the model of an existing NIC, which is kept selectable.
     setArchitecture: function (arch, ostype, configured) {
         let me = this;
@@ -22,6 +25,7 @@ Ext.define('PVE.form.NetworkCardSelector', {
             if (PVE.qemu.Architecture.hasS390xVirtioDrivers(ostype)) {
                 items.push(['virtio', 'VirtIO (' + gettext('paravirtualized') + ')']);
             }
+            items.push(['iucv', 'IUCV']);
             if (configured && !items.find(([key]) => key === configured)) {
                 items.push([configured, configured]);
             }

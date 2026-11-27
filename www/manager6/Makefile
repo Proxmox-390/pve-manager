@@ -300,6 +300,7 @@ JSSRC= 							\
 	qemu/RNGEdit.js					\
 	qemu/S390xConsole.js				\
 	qemu/SclpLineModeConsole.js			\
+	qemu/IucvEdit.js				\
 	qemu/SclpSyslogEdit.js				\
 	qemu/S390xInstallMedia.js			\
 	qemu/S390xTape.js			\

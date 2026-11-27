@@ -117,7 +117,7 @@ Ext.define('PVE.Parser', {
 
                 if (
                     (match_res = p.match(
-                        /^(ne2k_pci|e1000e?|e1000-82540em|e1000-82544gc|e1000-82545em|vmxnet3|rtl8139|pcnet|virtio|ne2k_isa|i82551|i82557b|i82559er|qeth)(=([0-9a-f]{2}(:[0-9a-f]{2}){5}))?$/i,
+                        /^(ne2k_pci|e1000e?|e1000-82540em|e1000-82544gc|e1000-82545em|vmxnet3|rtl8139|pcnet|virtio|ne2k_isa|i82551|i82557b|i82559er|qeth|iucv-net|iucv-tcpip)(=([0-9a-f]{2}(:[0-9a-f]{2}){5}))?$/i,
                     )) !== null
                 ) {
                     res.model = match_res[1].toLowerCase();
@@ -144,6 +144,12 @@ Ext.define('PVE.Parser', {
                     res.mtu = match_res[1];
                 } else if ((match_res = p.match(/^devno=([0-9a-f.]+)$/i)) !== null) {
                     res.devno = match_res[1];
+                } else if (
+                    (match_res = p.match(/^(iucv-[a-z-]+)=(\S+)$/)) !== null &&
+                    PVE.Parser.qemuNetworkIucvKeys.includes(match_res[1])
+                ) {
+                    // s390x IUCV network devices (iucv-net, iucv-tcpip)
+                    res[match_res[1]] = match_res[2];
                 } else {
                     errors = true;
                     return false; // break
@@ -190,8 +196,23 @@ Ext.define('PVE.Parser', {
             if (net.devno) {
                 netstr += ',devno=' + net.devno;
             }
+            for (const key of PVE.Parser.qemuNetworkIucvKeys) {
+                if (net[key] !== undefined && net[key] !== null && net[key] !== '') {
+                    netstr += `,${key}=${net[key]}`;
+                }
+            }
             return netstr;
         },
+
+        // the properties of the s390x IUCV network devices, in the order they are printed
+        qemuNetworkIucvKeys: [
+            'iucv-peer',
+            'iucv-ip',
+            'iucv-gw',
+            'iucv-dns',
+            'iucv-hostname',
+            'iucv-domain',
+        ],
 
         parseQemuDrive: function (key, value) {
             if (!(key && value)) {

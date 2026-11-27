@@ -190,6 +190,16 @@ Ext.define('PVE.qemu.Options', {
                 editor: caps.vms['VM.Config.CDROM'] ? 'PVE.qemu.NetbootEdit' : undefined,
                 renderer: (value) => PVE.qemu.S390xMedia.renderNetboot(value),
             },
+            // s390x: what the IUCV instruction does and the user ID of the VM (the IUCV services
+            // are network devices)
+            iucv: {
+                header: 'IUCV',
+                required: true,
+                visible: s390x,
+                defaultValue: '',
+                editor: caps.vms['VM.Config.HWType'] ? 'PVE.qemu.IucvEdit' : undefined,
+                renderer: (value) => PVE.qemu.IucvEdit.render(value),
+            },
             // the code page of the line-mode console (mainframe operating systems, see below)
             'sclplm-codepage': {
                 header: gettext('Line-mode console code page'),
